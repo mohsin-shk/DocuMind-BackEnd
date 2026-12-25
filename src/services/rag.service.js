@@ -4,6 +4,12 @@ import { generateEmbedding } from "./embedding.service.js";
 import { queryDocumentEmbeddings } from "./pinecone.service.js";
 import { openai } from "./openai.service.js";
 
+// chunks scoring below this are treated as unrelated to the question
+const MIN_RELEVANCE_SCORE = 0.5;
+
+// the prompt tells GPT to use this exact sentence, and isNotFoundAnswer looks for it
+const NOT_FOUND_ANSWER =
+  "I could not find this information in the uploaded documents.";
 
 /*
 ========================================
@@ -119,9 +125,8 @@ BUILD RAG CONTEXT
 ========================================
 */
 
-const buildContext = (matches, minScore = 0.5) => {
+const buildContext = (matches) => {
   return matches
-    .filter((match) => match.score >= minScore)
     .map((match, index) => {
       return `
 [Source ${index + 1}]
@@ -166,6 +171,21 @@ const extractSources = (matches) => {
     uniqueSources.values()
   );
 };
+
+/*
+========================================
+DETECT "NOT FOUND" ANSWERS
+----------------------------------------
+Checks the START of the answer only, so a partial
+answer that mentions a gap later keeps its sources.
+========================================
+*/
+
+const isNotFoundAnswer = (answer) =>
+  answer
+    .trim()
+    .replace(/^["']/, "") // GPT sometimes copies the quotes from the prompt
+    .startsWith(NOT_FOUND_ANSWER);
 
 /*
 ========================================
@@ -248,11 +268,24 @@ VALIDATE DOCUMENT IDS
 
     /*
     ========================================
+    KEEP ONLY RELEVANT CHUNKS
+    ----------------------------------------
+    Both the prompt and the sources use this list,
+    so we can only cite what GPT actually saw.
+    ========================================
+    */
+
+    const relevantMatches = matches.filter(
+      (match) => match.score >= MIN_RELEVANCE_SCORE
+    );
+
+    /*
+    ========================================
     HANDLE EMPTY RETRIEVAL
     ========================================
     */
 
-    if (!matches.length) {
+    if (!relevantMatches.length) {
       return {
         answer:
           "I couldn't find relevant information in your uploaded documents.",
@@ -269,15 +302,7 @@ VALIDATE DOCUMENT IDS
     */
 
     const context =
-      buildContext(matches);
-
-    if (!context.trim()) {
-      return {
-        answer: "I couldn't find relevant information in your uploaded documents.",
-        sources: [],
-        tokenUsage: rewriteTokens,
-      };
-    }
+      buildContext(relevantMatches);
 
     /*
     ========================================
@@ -304,7 +329,7 @@ Use the earlier conversation ONLY to understand what the user is referring to (f
 Do not treat earlier answers as facts. Facts must come from the document context.
 
 If the answer cannot be found in the context, say:
-"I could not find this information in the uploaded documents."
+"${NOT_FOUND_ANSWER}"
 
 Do not hallucinate.
 Do not invent facts.
@@ -361,8 +386,9 @@ ${question}
     ========================================
     */
 
-    const sources =
-      extractSources(matches);
+    const sources = isNotFoundAnswer(answer)
+      ? []
+      : extractSources(relevantMatches);
 
     /*
     ========================================
