@@ -12,36 +12,36 @@ GENERATE CHAT TITLE
 */
 
 const generateChatTitle = async ({
-    question,
-    documentTitles = [],
+  question,
+  documentTitles = [],
 }) => {
-    try {
-        const context = documentTitles.length
-            ? `Documents: ${documentTitles.join(", ")}`
-            : "";
+  try {
+    const context = documentTitles.length
+      ? `Documents: ${documentTitles.join(", ")}`
+      : "";
 
-        const completion = await openai.chat.completions.create({
-            model: env.OPENAI_CHAT_MODEL,
-            temperature: 0.3,
-            max_tokens: 20,
-            messages: [
-                {
-                    role: "system",
-                    content: `Generate a short, specific chat title (max 6 words) based on the user's first question and document context. Return ONLY the title, no quotes, no punctuation at the end.`,
-                },
-                {
-                    role: "user",
-                    content: `${context}\nFirst question: "${question}"`,
-                },
-            ],
-        });
+    const completion = await openai.chat.completions.create({
+      model: env.OPENAI_CHAT_MODEL,
+      temperature: 0.3,
+      max_tokens: 20,
+      messages: [
+        {
+          role: "system",
+          content: `Generate a short, specific chat title (max 6 words) based on the user's first question and document context. Return ONLY the title, no quotes, no punctuation at the end.`,
+        },
+        {
+          role: "user",
+          content: `${context}\nFirst question: "${question}"`,
+        },
+      ],
+    });
 
-        const generated = completion.choices?.[0]?.message?.content?.trim();
-        return generated || question.slice(0, 50); // fallback to truncated question
+    const generated = completion.choices?.[0]?.message?.content?.trim();
+    return generated || question.slice(0, 50); // fallback to truncated question
 
-    } catch {
-        return question.slice(0, 50); // never crash over a title
-    }
+  } catch {
+    return question.slice(0, 50); // never crash over a title
+  }
 };
 
 /*
@@ -108,7 +108,7 @@ const askQuestion = async ({
   ownerId,
   question,
   documentIds = [],
-  conversationHistory = [], 
+  conversationHistory = [],
 }) => {
   /*
   ========================================
@@ -217,6 +217,9 @@ You are DocuMind AI.
 
 Answer the user's question ONLY using the provided document context.
 
+Use the earlier conversation ONLY to understand what the user is referring to (for example "it" or "the second one").
+Do not treat earlier answers as facts. Facts must come from the document context.
+
 If the answer cannot be found in the context, say:
 "I could not find this information in the uploaded documents."
 
@@ -225,7 +228,7 @@ Do not invent facts.
 Be concise but helpful.
 `,
             },
-
+            ...conversationHistory,
             {
               role: "user",
 
@@ -291,7 +294,7 @@ ${question}
         prompt_tokens: completion.usage?.prompt_tokens || 0,
         completion_tokens: completion.usage?.completion_tokens || 0,
         total_tokens: completion.usage?.total_tokens || 0,
-    },
+      },
     };
   } catch (error) {
     if (error instanceof ApiError) throw error;
@@ -303,4 +306,4 @@ ${question}
   }
 };
 
-export { askQuestion,generateChatTitle };
+export { askQuestion, generateChatTitle };

@@ -85,17 +85,17 @@ const createChat = async ({
     }
   }
 
-    // const notReady = documents.filter(
-    //   (doc) => doc.processingStatus !== "ready"
-    // );
+  // const notReady = documents.filter(
+  //   (doc) => doc.processingStatus !== "ready"
+  // );
 
-    // if (notReady.length > 0) {
-    //   const titles = notReady.map((d) => d.title).join(", ");
-    //   throw new ApiError(
-    //     400,
-    //     `These documents are not ready yet: ${titles}. Please wait for processing to complete.`
-    //   );
-    // }
+  // if (notReady.length > 0) {
+  //   const titles = notReady.map((d) => d.title).join(", ");
+  //   throw new ApiError(
+  //     400,
+  //     `These documents are not ready yet: ${titles}. Please wait for processing to complete.`
+  //   );
+  // }
 
   /*
   ========================================
@@ -187,11 +187,11 @@ const sendMessage = async ({
 
   const existingMessages = await Message.find({
     chat: chat._id,
-  }).sort({ createdAt: 1 }).limit(20);
+  }).sort({ createdAt: -1 }).limit(6);
 
   const isFirstMessage = existingMessages.length === 0;
 
-  const conversationHistory = existingMessages.map((msg) => ({
+  const conversationHistory = existingMessages.reverse().map((msg) => ({
     role: msg.role,
     content: msg.content,
   }));
@@ -202,7 +202,6 @@ const sendMessage = async ({
   STORE USER MESSAGE
   ========================================
   */
-
   const userMessage =
     await Message.create({
       chat: chat._id,
