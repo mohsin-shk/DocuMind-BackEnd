@@ -46,6 +46,75 @@ const generateChatTitle = async ({
 
 /*
 ========================================
+REWRITE FOLLOW-UP QUESTION
+----------------------------------------
+Pinecone only sees the text we embed, so
+"explain the second one" finds nothing useful.
+This turns it into a standalone question.
+Used for SEARCH only, never shown to the user.
+========================================
+*/
+
+const NO_TOKENS = Object.freeze({
+  prompt_tokens: 0,
+  completion_tokens: 0,
+  total_tokens: 0,
+});
+
+const rewriteQuestion = async ({
+  question,
+  conversationHistory = [],
+}) => {
+  // first question in a chat: nothing to resolve, skip the API call
+  if (!conversationHistory.length) {
+    return { searchQuery: question, tokenUsage: NO_TOKENS };
+  }
+
+  try {
+    const transcript = conversationHistory
+      .slice(-4) // last 4 messages are enough to resolve "it" / "the second one"
+      .map((msg) => `${msg.role}: ${msg.content}`)
+      .join("\n");
+
+    const completion = await openai.chat.completions.create({
+      model: env.OPENAI_CHAT_MODEL,
+      temperature: 0,
+      max_tokens: 80,
+      messages: [
+        {
+          role: "system",
+          content: `Rewrite the user's latest question so it makes sense without the conversation.
+Replace words like "it", "that" or "the second one" with what they refer to.
+Do NOT answer the question.
+If it already makes sense on its own, return it unchanged.
+Return ONLY the question.`,
+        },
+        {
+          role: "user",
+          content: `CONVERSATION:\n${transcript}\n\nLATEST QUESTION:\n${question}`,
+        },
+      ],
+    });
+
+    const choice = completion.choices?.[0];
+    const rewritten = choice?.message?.content?.trim();
+
+    // an empty or cut-off rewrite is worse than the original question
+    const isUsable = rewritten && choice.finish_reason !== "length";
+
+    return {
+      searchQuery: isUsable ? rewritten : question,
+      tokenUsage: completion.usage || NO_TOKENS,
+    };
+  } catch (error) {
+    // never fail the user's question over a rewrite
+    console.warn("Question rewrite failed, using original:", error.message);
+    return { searchQuery: question, tokenUsage: NO_TOKENS };
+  }
+};
+
+/*
+========================================
 BUILD RAG CONTEXT
 ========================================
 */
@@ -141,13 +210,25 @@ VALIDATE DOCUMENT IDS
   try {
     /*
     ========================================
+    MAKE FOLLOW-UP QUESTIONS SEARCHABLE
+    ========================================
+    */
+
+    const { searchQuery, tokenUsage: rewriteTokens } =
+      await rewriteQuestion({
+        question,
+        conversationHistory,
+      });
+
+    /*
+    ========================================
     GENERATE QUERY EMBEDDING
     ========================================
     */
 
     const queryEmbedding =
       await generateEmbedding(
-        question
+        searchQuery
       );
 
     /*
@@ -177,6 +258,7 @@ VALIDATE DOCUMENT IDS
           "I couldn't find relevant information in your uploaded documents.",
 
         sources: [],
+        tokenUsage: rewriteTokens,
       };
     }
 
@@ -193,6 +275,7 @@ VALIDATE DOCUMENT IDS
       return {
         answer: "I couldn't find relevant information in your uploaded documents.",
         sources: [],
+        tokenUsage: rewriteTokens,
       };
     }
 
@@ -290,10 +373,11 @@ ${question}
     return {
       answer,
       sources,
+      // answer tokens + rewrite tokens, so the daily limit counts both
       tokenUsage: {
-        prompt_tokens: completion.usage?.prompt_tokens || 0,
-        completion_tokens: completion.usage?.completion_tokens || 0,
-        total_tokens: completion.usage?.total_tokens || 0,
+        prompt_tokens: (completion.usage?.prompt_tokens || 0) + rewriteTokens.prompt_tokens,
+        completion_tokens: (completion.usage?.completion_tokens || 0) + rewriteTokens.completion_tokens,
+        total_tokens: (completion.usage?.total_tokens || 0) + rewriteTokens.total_tokens,
       },
     };
   } catch (error) {
