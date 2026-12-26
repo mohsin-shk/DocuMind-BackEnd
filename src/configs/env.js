@@ -4,7 +4,8 @@ export const env = cleanEnv(process.env, {
   PORT: port({
     default: 8000,
   }),
-  // proxies between the user and this server (0 = none, e.g. local development)
+  // proxies between the user and this server
+  // local: 0 | production: 4 (Vercel, Cloudflare, and two inside Render)
   TRUST_PROXY_HOPS: num({
     default: 0,
   }),
