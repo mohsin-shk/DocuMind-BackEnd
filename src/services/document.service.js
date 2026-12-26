@@ -147,10 +147,17 @@ VALIDATE INPUTS
   } catch (error) {
     /*
     ========================================
-    ROLL BACK DOCUMENT COUNTER ON FAILURE
+    GIVE THE SLOT BACK ONLY IF NOTHING WAS SAVED
+    ----------------------------------------
+    Rule: one saved document = one slot.
+    If processing failed, the document still exists
+    (status "failed"), so it keeps its slot until
+    the user deletes it.
     ========================================
     */
-    await decrementDocumentUsage(ownerId);
+    if (!document) {
+      await decrementDocumentUsage(ownerId);
+    }
 
     /*
   ========================================
@@ -489,19 +496,25 @@ const deleteDocument = async ({ ownerId, documentId }) => {
 
     /*
     ========================================
-    DECREMENT USAGE COUNTER
-    ========================================
-    */
-
-    await decrementDocumentUsage(ownerId);
-
-    /*
-    ========================================
     HARD DELETE DOCUMENT RECORD
     ========================================
     */
 
-    await Document.findByIdAndDelete(document._id);
+    const deletedDocument =
+      await Document.findByIdAndDelete(document._id);
+
+    /*
+    ========================================
+    FREE THE SLOT
+    ----------------------------------------
+    If two delete requests run at once, only one gets
+    the document back, so the slot is freed only once.
+    ========================================
+    */
+
+    if (deletedDocument) {
+      await decrementDocumentUsage(ownerId);
+    }
 
     return document;
 };

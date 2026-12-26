@@ -75,13 +75,18 @@ const checkAndIncrementDocumentUsage = async (ownerId) => {
 /*
 ========================================
 DECREMENT DOCUMENT USAGE
-called on upload failure to roll back
+called when a document is deleted, or when an
+upload fails before a document was saved.
+The $gt: 0 check stops it going negative.
 ========================================
 */
 
 const decrementDocumentUsage = async (ownerId) => {
-  await User.findByIdAndUpdate(
-    ownerId,
+  await User.updateOne(
+    {
+      _id: ownerId,
+      "aiUsage.documentsUploaded": { $gt: 0 },
+    },
     {
       $inc: {
         "aiUsage.documentsUploaded": -1,
