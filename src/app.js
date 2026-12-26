@@ -34,9 +34,6 @@ app.use(cors({
 app.use(express.json({limit:"16kb"}))
 app.use(express.urlencoded({extended:true,limit:"16kb"}))
 
-// Static files
-app.use(express.static("public"));
-
 // Cookie parser
 app.use(cookieParser());
 

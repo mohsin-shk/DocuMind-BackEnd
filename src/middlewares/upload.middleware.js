@@ -1,16 +1,20 @@
 import multer from "multer";
+import os from "os";
 import path from "path";
 import { ApiError } from "../utils/ApiError.js";
 import fs from "fs";
 
 /*
 ========================================
-CREATE UPLOAD DIRECTORY ON DEPLOYMENT SERVER IF NOT THERE
+TEMP UPLOAD DIRECTORY
+----------------------------------------
+Lives in the system temp folder, outside the
+project, so uploads can never be served publicly.
 ========================================
 */
 
 const uploadDirectory =
-  "./public/temp";
+  path.join(os.tmpdir(), "documind-uploads");
 
 if (
   !fs.existsSync(uploadDirectory)
@@ -94,4 +98,41 @@ const documentUploadMiddleware =
     },
 });
 
-export { documentUploadMiddleware };
+/*
+========================================
+REMOVE TEMP FILE
+----------------------------------------
+Safe to call twice, or with no file. A failed
+cleanup is logged, never sent to the user.
+========================================
+*/
+
+const removeTempFile = async (file) => {
+  if (!file?.path) return;
+
+  try {
+    await fs.promises.rm(file.path, { force: true });
+  } catch (error) {
+    console.warn("Temp file cleanup failed:", error.message);
+  }
+};
+
+/*
+========================================
+REMOVE TEMP FILE ON ERROR
+----------------------------------------
+Covers requests that fail after the file was saved
+but before the controller runs (e.g. validation).
+========================================
+*/
+
+const removeTempFileOnError = async (err, req, res, next) => {
+  await removeTempFile(req.file);
+  next(err);
+};
+
+export {
+  documentUploadMiddleware,
+  removeTempFile,
+  removeTempFileOnError,
+};

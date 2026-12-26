@@ -2,7 +2,6 @@ import path from "path";
 import { Document } from "../models/document.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { uploadFileToCloudinary, deleteFileFromCloudinary } from "../configs/cloudinary.js";
-import fs from "fs";
 import { extractText } from "../ai/extractText.js";
 import { chunkText } from "../utils/chunkText.js";
 import { generateEmbeddings } from "./embedding.service.js";
@@ -326,19 +325,6 @@ const processDocument = async ({ documentId, localFilePath, }) => {
     await document.save();
 
     /*
-    ========================================
-    CLEANUP TEMP FILE
-    ========================================
-    */
-
-    if (
-      fs.existsSync(localFilePath)
-    ) {
-      fs.unlinkSync(localFilePath);
-    }
-
-
-    /*
    ========================================
    RETURN DOCUMENT
    ========================================
@@ -362,19 +348,6 @@ const processDocument = async ({ documentId, localFilePath, }) => {
         error.message;
 
       await document.save();
-    }
-
-    /*
-    ========================================
-    CLEANUP TEMP FILE
-    ========================================
-    */
-
-    if (
-      localFilePath &&
-      fs.existsSync(localFilePath)
-    ) {
-      fs.unlinkSync(localFilePath);
     }
 
     throw error;
