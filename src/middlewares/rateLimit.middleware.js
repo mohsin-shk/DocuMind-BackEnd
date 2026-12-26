@@ -68,6 +68,23 @@ const loginLimiter = rateLimit({
 });
 
 /*
+Login per account: 10 failed attempts per 15 minutes
+on one email/username, from any IP. Stops password
+guessing by someone who keeps changing their IP.
+Must run after validation, which guarantees the
+identifier is a trimmed string.
+*/
+const accountLoginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    limit: 10,
+    keyGenerator: (req) => `account-${req.body.identifier.toLowerCase()}`,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: rateLimitMessage("login", 15),
+    skipSuccessfulRequests: true,
+});
+
+/*
 Refresh token: 30 per 15 minutes per IP
 Higher limit since legitimate apps
 silently refresh tokens frequently
@@ -220,6 +237,7 @@ const globalLimiter = rateLimit({
 export {
     registerLimiter,
     loginLimiter,
+    accountLoginLimiter,
     refreshTokenLimiter,
     logoutLimiter,
     documentUploadLimiter,

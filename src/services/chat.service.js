@@ -4,7 +4,7 @@ import { Document } from "../models/document.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { askQuestion, generateChatTitle } from "./rag.service.js";
 import { env } from "../configs/env.js";
-import { resetUsageIfNeeded, checkAndIncrementQuestionUsage, checkTokenLimit, checkAppTokenLimit, incrementTokenUsage, } from "./usage.service.js";
+import { resetUsageIfNeeded, checkAndIncrementQuestionUsage, refundQuestionUsage, checkTokenLimit, checkAppTokenLimit, incrementTokenUsage, } from "./usage.service.js";
 
 /*
 ========================================
@@ -152,14 +152,13 @@ const sendMessage = async ({
 
   /*
     ========================================
-    USAGE CHECKS — before any DB or AI work
+    TOKEN CHECKS — before any AI work
     ========================================
     */
 
   await checkAppTokenLimit();
   await resetUsageIfNeeded(ownerId);
   await checkTokenLimit(ownerId);
-  await checkAndIncrementQuestionUsage(ownerId);
 
   /*
   ========================================
@@ -181,6 +180,39 @@ const sendMessage = async ({
   }
 
   /*
+  ========================================
+  USE ONE QUESTION, GIVE IT BACK ON FAILURE
+  ========================================
+  */
+
+  await checkAndIncrementQuestionUsage(ownerId);
+
+  try {
+    return await answerQuestion({ ownerId, chat, content });
+  } catch (error) {
+    await refundQuestionUsage(ownerId);
+    throw error;
+  }
+}
+
+/*
+========================================
+ANSWER QUESTION
+----------------------------------------
+Both messages are saved together as the very last
+step. If anything fails before that, the chat is
+left without an unanswered question.
+========================================
+*/
+
+const answerQuestion = async ({
+  ownerId,
+  chat,
+  content,
+}) => {
+  const askedAt = new Date();
+
+  /*
  ========================================
  CHECK FIRST MESSAGE + FETCH HISTORY
  ========================================
@@ -196,29 +228,6 @@ const sendMessage = async ({
     role: msg.role,
     content: msg.content,
   }));
-
-
-  /*
-  ========================================
-  STORE USER MESSAGE
-  ========================================
-  */
-  const userMessage =
-    await Message.create({
-      chat: chat._id,
-      role: "user",
-      content: content.trim(),
-    });
-
-
-
-  /*
-  ========================================
-  START RESPONSE TIMER
-  ========================================
-  */
-
-  const startTime = Date.now();
 
   /*
   ========================================
@@ -242,7 +251,7 @@ CALCULATE RESPONSE TIME
 */
 
   const responseTime =
-    Date.now() - startTime;
+    Date.now() - askedAt.getTime();
 
   /*
     ========================================
@@ -284,12 +293,20 @@ CALCULATE RESPONSE TIME
 
   /*
   ========================================
-  STORE ASSISTANT MESSAGE
+  STORE QUESTION + ANSWER
+  ----------------------------------------
+  Messages are sorted by createdAt, so the question
+  keeps the time it was asked and stays first.
   ========================================
   */
 
-  const assistantMessage =
-    await Message.create({
+  const [userMessage, assistantMessage] =
+    await Message.insertMany([{
+      chat: chat._id,
+      role: "user",
+      content: content.trim(),
+      createdAt: askedAt,
+    }, {
       chat: chat._id,
       role: "assistant",
       content: ragResponse.answer,
@@ -316,7 +333,7 @@ CALCULATE RESPONSE TIME
         env.OPENAI_CHAT_MODEL,
 
       responseTime,
-    });
+    }]);
 
 
   /*

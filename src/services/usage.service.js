@@ -138,6 +138,34 @@ const checkAndIncrementQuestionUsage = async (ownerId) => {
 
 /*
 ========================================
+REFUND QUESTION USAGE
+called when a question fails, so the user
+doesn't lose one of their daily questions.
+A failed refund is logged and not thrown, so the
+user still sees the original error.
+========================================
+*/
+
+const refundQuestionUsage = async (ownerId) => {
+  try {
+    await User.updateOne(
+      {
+        _id: ownerId,
+        "aiUsage.questionsAsked": { $gt: 0 },
+      },
+      {
+        $inc: {
+          "aiUsage.questionsAsked": -1,
+        },
+      }
+    );
+  } catch (error) {
+    console.warn("Question refund failed:", error.message);
+  }
+};
+
+/*
+========================================
 CHECK TOKEN LIMIT
 called before RAG to block users already
 over their daily token limit
@@ -271,6 +299,7 @@ export {
   checkAndIncrementDocumentUsage,
   decrementDocumentUsage,
   checkAndIncrementQuestionUsage,
+  refundQuestionUsage,
   checkTokenLimit,
   checkAppTokenLimit,
   incrementTokenUsage,
