@@ -1,6 +1,12 @@
 import { openai } from "./openai.service.js";
 import { env } from "../configs/env.js";
 import { ApiError } from "../utils/ApiError.js";
+import { runInBatches } from "../utils/runInBatches.js";
+
+// OpenAI allows 300,000 tokens per request. 100 chunks of
+// 1,000 characters are about 25,000 tokens, more in some languages.
+const EMBEDDING_BATCH_SIZE = 100;
+
 /*
 ========================================
 GENERATE SINGLE EMBEDDING
@@ -92,6 +98,16 @@ const generateEmbeddings = async (
         );
     }
 
+    const results = await runInBatches(
+        chunks,
+        EMBEDDING_BATCH_SIZE,
+        embedBatch
+    );
+
+    return results.flat();
+}
+
+const embedBatch = async (chunks) => {
     /*
    ========================================
    PREPARE INPUTS

@@ -1,6 +1,14 @@
 import { Pinecone } from "@pinecone-database/pinecone";
 import { env } from "../configs/env.js";
 import { ApiError } from "../utils/ApiError.js";
+import { runInBatches } from "../utils/runInBatches.js";
+
+// Pinecone allows 2 MB per request. One vector is about 35 KB
+// (1,536 numbers + text), or 70 KB with a 3,072-number model.
+const UPSERT_BATCH_SIZE = 25;
+
+// Pinecone allows 1,000 IDs per delete request
+const DELETE_BATCH_SIZE = 1000;
 
 /*
 ========================================
@@ -67,42 +75,44 @@ const upsertDocumentEmbeddings = async ({ ownerId, documentId, title, embeddedCh
 
         /*
         ========================================
-        FORMAT VECTORS
+        FORMAT VECTOR
         ========================================
         */
-        const vectors =
-            embeddedChunks.map(
-                (chunk) => ({
-                    id: `${documentId}_${chunk.chunkIndex}`,
+        const toVector = (chunk) => ({
+            id: `${documentId}_${chunk.chunkIndex}`,
 
-                    values: Array.from(chunk.embedding),
+            values: Array.from(chunk.embedding),
 
-                    metadata: {
-                        documentId:
-                            documentId.toString(),
+            metadata: {
+                documentId:
+                    documentId.toString(),
 
-                        ownerId:
-                            ownerId.toString(),
+                ownerId:
+                    ownerId.toString(),
 
-                        chunkIndex:
-                            chunk.chunkIndex,
+                chunkIndex:
+                    chunk.chunkIndex,
 
-                        title,
+                title,
 
-                        text: chunk.text,
-                    },
-                })
-            );
+                text: chunk.text,
+            },
+        });
 
         /*
         ========================================
-        UPSERT VECTORS
+        UPSERT VECTORS IN BATCHES
         ========================================
         */
 
-        await pineconeIndex
-            .namespace(namespace)
-            .upsert({ records: vectors });
+        await runInBatches(
+            embeddedChunks,
+            UPSERT_BATCH_SIZE,
+            (batch) =>
+                pineconeIndex
+                    .namespace(namespace)
+                    .upsert({ records: batch.map(toVector) })
+        );
 
         /*
         ========================================
@@ -112,7 +122,7 @@ const upsertDocumentEmbeddings = async ({ ownerId, documentId, title, embeddedCh
 
         return {
             namespace,
-            vectorCount: vectors.length,
+            vectorCount: embeddedChunks.length,
         };
 
 
@@ -259,25 +269,30 @@ const deleteDocumentEmbeddings = async ({ ownerId, documentId, chunkCount, }) =>
                 (_, index) =>
                     `${documentId}_${index}`
             );
-        
-        console.log("Attempting to delete vectorIds:", JSON.stringify(vectorIds));
-        console.log("In namespace:", namespace);
-        
+
         /*
         ========================================
-        DELETE VECTORS
+        DELETE VECTORS IN BATCHES
         ========================================
         */
 
-        await pineconeIndex
-            .namespace(namespace)
-            .deleteMany({ids:vectorIds});
+        await runInBatches(
+            vectorIds,
+            DELETE_BATCH_SIZE,
+            (ids) =>
+                pineconeIndex
+                    .namespace(namespace)
+                    .deleteMany({ ids })
+        );
 
         return true;
 
     } catch (error) {
         if (error instanceof ApiError) throw error;
-        console.error("RAW PINECONE DELETE ERROR:", error);
+
+        // the user has no vectors at all, so there is nothing left to delete
+        if (error.name === "PineconeNotFoundError") return true;
+
         throw new ApiError(
             500,
             error.message || "Failed to delete document embeddings"

@@ -288,6 +288,21 @@ const processDocument = async ({ documentId, localFilePath, }) => {
     
     /*
     ========================================
+    SAVE THE CHUNK COUNT FIRST
+    ----------------------------------------
+    Vector IDs are built from this number. If storing
+    stops halfway, deleting the document still knows
+    which vectors to remove.
+    ========================================
+    */
+
+    document.chunkCount =
+      embeddedChunks.length;
+
+    await document.save();
+
+    /*
+    ========================================
     STORE VECTORS IN PINECONE
     ========================================
     */
@@ -317,9 +332,6 @@ const processDocument = async ({ documentId, localFilePath, }) => {
 
     document.vectorNamespace =
       vectorResult.namespace;
-
-    document.chunkCount =
-      embeddedChunks.length;
 
     document.processedAt =
       new Date();
@@ -433,42 +445,37 @@ const deleteDocument = async ({ ownerId, documentId }) => {
 
     /*
     ========================================
-    DELETE FROM CLOUDINARY
+    DELETE VECTORS FROM PINECONE
+    ----------------------------------------
+    The record is deleted last: it holds the only
+    reference to the vectors and the file. If a step
+    fails we stop, so the user can delete again.
     ========================================
     */
 
-    if (document.storage?.publicId) {
-        await deleteFileFromCloudinary(
-            document.storage.publicId
-        ).catch((err) => {
-            console.warn(
-                `Cloudinary deletion failed for publicId ${document.storage.publicId}:`,
-                err.message
-            );
+    if (document.chunkCount > 0) {
+        await deleteDocumentEmbeddings({
+            ownerId,
+            documentId,
+            chunkCount: document.chunkCount,
         });
     }
 
     /*
     ========================================
-    DELETE VECTORS FROM PINECONE
+    DELETE FROM CLOUDINARY
     ========================================
     */
 
-    if (
-        document.chunkCount > 0 &&
-        document.vectorNamespace
-    ) {
-        await deleteDocumentEmbeddings({
-            ownerId,
-            documentId,
-            chunkCount: document.chunkCount,
-        }).catch((err) => {
-            console.warn(
-                `Pinecone deletion failed for document ${documentId}:`,
-                err.message
-            );
-            console.warn("Full error:", err);
-        });
+    try {
+        await deleteFileFromCloudinary(document.storage?.publicId);
+    } catch (error) {
+        // the vectors are already gone, so this document can't be used in chats
+        document.processingStatus = "failed";
+        document.processingError = "This document was only partly deleted. Please delete it again.";
+        await document.save();
+
+        throw error;
     }
 
     /*
