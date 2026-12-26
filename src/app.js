@@ -13,6 +13,10 @@ import { globalLimiter } from "./middlewares/rateLimit.middleware.js";
 
 const app = express();
 
+// Behind Vercel/Render the connection comes from a proxy. This tells Express how
+// many proxies to trust, so req.ip is the real user and not the proxy.
+app.set("trust proxy", env.TRUST_PROXY_HOPS);
+
 // Security middleware
 app.use(helmet());
 
@@ -33,9 +37,6 @@ app.use(cors({
 // Body parsers
 app.use(express.json({limit:"16kb"}))
 app.use(express.urlencoded({extended:true,limit:"16kb"}))
-
-// Static files
-app.use(express.static("public"));
 
 // Cookie parser
 app.use(cookieParser());

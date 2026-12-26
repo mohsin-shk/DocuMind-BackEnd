@@ -4,6 +4,11 @@ export const env = cleanEnv(process.env, {
   PORT: port({
     default: 8000,
   }),
+  // proxies between the user and this server
+  // local: 0 | production: 4 (Vercel, Cloudflare, and two inside Render)
+  TRUST_PROXY_HOPS: num({
+    default: 0,
+  }),
   CORS_ORIGIN: str(),
   MONGODB_URI: str(),
   NODE_ENV: str({
@@ -35,5 +40,10 @@ export const env = cleanEnv(process.env, {
 
   MAX_TOKENS_PER_USER: num({
     default: 5000,
+  }),
+
+  // all users together, protects the OpenAI budget
+  MAX_APP_TOKENS_PER_DAY: num({
+    default: 100000,
   }),
 });

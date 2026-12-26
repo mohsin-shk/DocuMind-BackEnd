@@ -17,6 +17,7 @@ import {
 import {
     registerLimiter,
     loginLimiter,
+    accountLoginLimiter,
     refreshTokenLimiter,
     logoutLimiter,
 } from "../middlewares/rateLimit.middleware.js";
@@ -40,6 +41,7 @@ router.post(
   "/login",
   loginLimiter,
   validate(loginSchema),
+  accountLoginLimiter,
   loginUserController
 );
 
@@ -57,8 +59,8 @@ PROTECTED ROUTES
 
 router.post(
   "/logout",
-  logoutLimiter,
   requireAuth,
+  logoutLimiter,
   logoutUserController
 );
 

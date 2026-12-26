@@ -1,6 +1,7 @@
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { ApiError } from "../utils/ApiError.js";
+import { removeTempFile } from "../middlewares/upload.middleware.js";
 import {uploadDocument,getUserDocuments,getDocument,deleteDocument,} from "../services/document.service.js";
 import mongoose from "mongoose";
 
@@ -39,10 +40,17 @@ const uploadDocumentController = asyncHandler( async (req,res)=>{
     ========================================
     */
 
-    const document = await uploadDocument({
+    let document;
+
+    try {
+      document = await uploadDocument({
         uploadedFile,
         ownerId,
-    });
+      });
+    } finally {
+      // runs on success and on failure
+      await removeTempFile(uploadedFile);
+    }
 
     /*
     ========================================

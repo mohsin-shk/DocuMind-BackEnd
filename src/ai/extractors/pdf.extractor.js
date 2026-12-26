@@ -59,7 +59,8 @@ const extractTextFromPDF = async (filePath) => {
     };
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    throw new ApiError(500, `Failed to extract text from PDF: ${error.message}`);
+    console.warn("PDF extraction failed:", error.message);
+    throw new ApiError(422, "This PDF could not be read. It may be damaged or password-protected.");
   }
 };
 

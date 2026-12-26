@@ -1,8 +1,8 @@
 import path from "path";
 import { Document } from "../models/document.model.js";
 import { ApiError } from "../utils/ApiError.js";
+import { isSafeError } from "../utils/isSafeError.js";
 import { uploadFileToCloudinary, deleteFileFromCloudinary } from "../configs/cloudinary.js";
-import fs from "fs";
 import { extractText } from "../ai/extractText.js";
 import { chunkText } from "../utils/chunkText.js";
 import { generateEmbeddings } from "./embedding.service.js";
@@ -54,7 +54,8 @@ VALIDATE INPUTS
   ========================================
   */
 
-  const documentTitle = path.parse(originalFileName).name;
+  // 150 is the title limit in document.model.js
+  const documentTitle = path.parse(originalFileName).name.slice(0, 150);
   
   /*
     ========================================
@@ -147,10 +148,17 @@ VALIDATE INPUTS
   } catch (error) {
     /*
     ========================================
-    ROLL BACK DOCUMENT COUNTER ON FAILURE
+    GIVE THE SLOT BACK ONLY IF NOTHING WAS SAVED
+    ----------------------------------------
+    Rule: one saved document = one slot.
+    If processing failed, the document still exists
+    (status "failed"), so it keeps its slot until
+    the user deletes it.
     ========================================
     */
-    await decrementDocumentUsage(ownerId);
+    if (!document) {
+      await decrementDocumentUsage(ownerId);
+    }
 
     /*
   ========================================
@@ -280,6 +288,21 @@ const processDocument = async ({ documentId, localFilePath, }) => {
     
     /*
     ========================================
+    SAVE THE CHUNK COUNT FIRST
+    ----------------------------------------
+    Vector IDs are built from this number. If storing
+    stops halfway, deleting the document still knows
+    which vectors to remove.
+    ========================================
+    */
+
+    document.chunkCount =
+      embeddedChunks.length;
+
+    await document.save();
+
+    /*
+    ========================================
     STORE VECTORS IN PINECONE
     ========================================
     */
@@ -310,26 +333,10 @@ const processDocument = async ({ documentId, localFilePath, }) => {
     document.vectorNamespace =
       vectorResult.namespace;
 
-    document.chunkCount =
-      embeddedChunks.length;
-
     document.processedAt =
       new Date();
 
     await document.save();
-
-    /*
-    ========================================
-    CLEANUP TEMP FILE
-    ========================================
-    */
-
-    if (
-      fs.existsSync(localFilePath)
-    ) {
-      fs.unlinkSync(localFilePath);
-    }
-
 
     /*
    ========================================
@@ -351,23 +358,12 @@ const processDocument = async ({ documentId, localFilePath, }) => {
       document.processingStatus =
         "failed";
 
-      document.processingError =
-        error.message;
+      // this field is sent to the frontend, so keep internal details out of it
+      document.processingError = isSafeError(error)
+        ? error.message
+        : "Processing failed. Please delete this file and try again.";
 
       await document.save();
-    }
-
-    /*
-    ========================================
-    CLEANUP TEMP FILE
-    ========================================
-    */
-
-    if (
-      localFilePath &&
-      fs.existsSync(localFilePath)
-    ) {
-      fs.unlinkSync(localFilePath);
     }
 
     throw error;
@@ -449,51 +445,38 @@ const deleteDocument = async ({ ownerId, documentId }) => {
 
     /*
     ========================================
-    DELETE FROM CLOUDINARY
-    ========================================
-    */
-
-    if (document.storage?.publicId) {
-        await deleteFileFromCloudinary(
-            document.storage.publicId
-        ).catch((err) => {
-            console.warn(
-                `Cloudinary deletion failed for publicId ${document.storage.publicId}:`,
-                err.message
-            );
-        });
-    }
-
-    /*
-    ========================================
     DELETE VECTORS FROM PINECONE
+    ----------------------------------------
+    The record is deleted last: it holds the only
+    reference to the vectors and the file. If a step
+    fails we stop, so the user can delete again.
     ========================================
     */
 
-    if (
-        document.chunkCount > 0 &&
-        document.vectorNamespace
-    ) {
+    if (document.chunkCount > 0) {
         await deleteDocumentEmbeddings({
             ownerId,
             documentId,
             chunkCount: document.chunkCount,
-        }).catch((err) => {
-            console.warn(
-                `Pinecone deletion failed for document ${documentId}:`,
-                err.message
-            );
-            console.warn("Full error:", err);
         });
     }
 
     /*
     ========================================
-    DECREMENT USAGE COUNTER
+    DELETE FROM CLOUDINARY
     ========================================
     */
 
-    await decrementDocumentUsage(ownerId);
+    try {
+        await deleteFileFromCloudinary(document.storage?.publicId);
+    } catch (error) {
+        // the vectors are already gone, so this document can't be used in chats
+        document.processingStatus = "failed";
+        document.processingError = "This document was only partly deleted. Please delete it again.";
+        await document.save();
+
+        throw error;
+    }
 
     /*
     ========================================
@@ -501,7 +484,21 @@ const deleteDocument = async ({ ownerId, documentId }) => {
     ========================================
     */
 
-    await Document.findByIdAndDelete(document._id);
+    const deletedDocument =
+      await Document.findByIdAndDelete(document._id);
+
+    /*
+    ========================================
+    FREE THE SLOT
+    ----------------------------------------
+    If two delete requests run at once, only one gets
+    the document back, so the slot is freed only once.
+    ========================================
+    */
+
+    if (deletedDocument) {
+      await decrementDocumentUsage(ownerId);
+    }
 
     return document;
 };

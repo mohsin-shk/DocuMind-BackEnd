@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../middlewares/auth.middleware.js";
-import { documentUploadMiddleware, } from "../middlewares/upload.middleware.js";
+import { documentUploadMiddleware, removeTempFileOnError, } from "../middlewares/upload.middleware.js";
 import { uploadDocumentController, getUserDocumentsController, getDocumentController, deleteDocumentController, } from "../controllers/document.controller.js";
 import { validate } from "../middlewares/validate.middleware.js";
 import { documentIdParamsSchema, uploadDocumentSchema } from "../validators/document.validator.js";
@@ -11,6 +11,9 @@ import {
 } from "../middlewares/rateLimit.middleware.js";
 const router = Router();
 
+// must run before the limiters: they count per user
+router.use(requireAuth);
+
 /*
 ========================================
 UPLOAD DOCUMENT
@@ -20,19 +23,18 @@ UPLOAD DOCUMENT
 router.post(
     "/upload",
     documentUploadLimiter,
-    requireAuth,
     documentUploadMiddleware.single(
         "document"
     ),
     validate(uploadDocumentSchema, "body"),
-    uploadDocumentController
+    uploadDocumentController,
+    removeTempFileOnError
 );
 
 
 router.get(
     "/",
     readLimiter,
-    requireAuth,
     getUserDocumentsController
 );
 
@@ -43,7 +45,6 @@ router.get(
         documentIdParamsSchema,
         "params"
     ),
-    requireAuth,
     getDocumentController
 );
 
@@ -54,7 +55,6 @@ router.delete(
         documentIdParamsSchema,
         "params"
     ),
-    requireAuth,
     deleteDocumentController
 );
 

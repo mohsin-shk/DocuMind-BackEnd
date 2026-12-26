@@ -588,25 +588,26 @@ Returned when the file is missing.
 
 ```
 
-- **❌ 500 Bad Request — Failed to process or upload document**
+- **❌ 500 Internal Server Error — Unexpected failure (search the server logs for the ID)**
 
 ```json
 
 {
     "success": false,
-    "message": "Failed to fetch processed document",
+    "message": "Something went wrong. Please try again. (Error ID: 1a2b3c4d)",
+    "errorId": "1a2b3c4d",
     "errors": [],
-    "stack": "Error: Document Processing Failed"
+    "stack": null
 }
 
 ```
 
-- **❌ 500 Payload Too Large — File Exceeds Size Limit**
+- **❌ 413 Payload Too Large — File Exceeds Size Limit**
 ```json
 
 {
     "success": false,
-    "message": "File too large",
+    "message": "File is too large. The maximum size is 5 MB.",
     "errors": [],
     "stack": "MulterError: File too large"
 }

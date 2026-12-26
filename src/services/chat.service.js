@@ -4,7 +4,7 @@ import { Document } from "../models/document.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { askQuestion, generateChatTitle } from "./rag.service.js";
 import { env } from "../configs/env.js";
-import { resetUsageIfNeeded, checkAndIncrementQuestionUsage, checkTokenLimit, incrementTokenUsage, } from "./usage.service.js";
+import { resetUsageIfNeeded, checkAndIncrementQuestionUsage, refundQuestionUsage, checkTokenLimit, checkAppTokenLimit, incrementTokenUsage, } from "./usage.service.js";
 
 /*
 ========================================
@@ -61,41 +61,47 @@ const createChat = async ({
   ========================================
   */
 
+  const documents =
+    await Document.find({
+      _id: {
+        $in: uniqueDocumentIds,
+      },
+
+      owner: ownerId,
+      isDeleted: false,
+    }).select("_id processingStatus title");
+
   if (
-    uniqueDocumentIds.length > 0
+    documents.length !==
+    uniqueDocumentIds.length
   ) {
-    const documents =
-      await Document.find({
-        _id: {
-          $in: uniqueDocumentIds,
-        },
-
-        owner: ownerId,
-        isDeleted: false,
-      }).select("_id processingStatus title");
-
-    if (
-      documents.length !==
-      uniqueDocumentIds.length
-    ) {
-      throw new ApiError(
-        403,
-        "One or more documents are invalid or do not belong to you"
-      );
-    }
+    throw new ApiError(
+      403,
+      "One or more documents are invalid or do not belong to you"
+    );
   }
 
-    // const notReady = documents.filter(
-    //   (doc) => doc.processingStatus !== "ready"
-    // );
+  /*
+  ========================================
+  ONLY "READY" DOCUMENTS CAN BE USED
+  ----------------------------------------
+  Anything else has no chunks in Pinecone, so every
+  question would end in "couldn't find".
+  ========================================
+  */
 
-    // if (notReady.length > 0) {
-    //   const titles = notReady.map((d) => d.title).join(", ");
-    //   throw new ApiError(
-    //     400,
-    //     `These documents are not ready yet: ${titles}. Please wait for processing to complete.`
-    //   );
-    // }
+  const notReady = documents.find(
+    (doc) => doc.processingStatus !== "ready"
+  );
+
+  if (notReady) {
+    throw new ApiError(
+      400,
+      notReady.processingStatus === "failed"
+        ? `"${notReady.title}" could not be processed. Delete it and upload it again.`
+        : `"${notReady.title}" is still being processed. Please try again shortly.`
+    );
+  }
 
   /*
   ========================================
@@ -152,13 +158,13 @@ const sendMessage = async ({
 
   /*
     ========================================
-    USAGE CHECKS — before any DB or AI work
+    TOKEN CHECKS — before any AI work
     ========================================
     */
 
+  await checkAppTokenLimit();
   await resetUsageIfNeeded(ownerId);
   await checkTokenLimit(ownerId);
-  await checkAndIncrementQuestionUsage(ownerId);
 
   /*
   ========================================
@@ -180,6 +186,39 @@ const sendMessage = async ({
   }
 
   /*
+  ========================================
+  USE ONE QUESTION, GIVE IT BACK ON FAILURE
+  ========================================
+  */
+
+  await checkAndIncrementQuestionUsage(ownerId);
+
+  try {
+    return await answerQuestion({ ownerId, chat, content });
+  } catch (error) {
+    await refundQuestionUsage(ownerId);
+    throw error;
+  }
+}
+
+/*
+========================================
+ANSWER QUESTION
+----------------------------------------
+Both messages are saved together as the very last
+step. If anything fails before that, the chat is
+left without an unanswered question.
+========================================
+*/
+
+const answerQuestion = async ({
+  ownerId,
+  chat,
+  content,
+}) => {
+  const askedAt = new Date();
+
+  /*
  ========================================
  CHECK FIRST MESSAGE + FETCH HISTORY
  ========================================
@@ -187,38 +226,14 @@ const sendMessage = async ({
 
   const existingMessages = await Message.find({
     chat: chat._id,
-  }).sort({ createdAt: 1 }).limit(20);
+  }).sort({ createdAt: -1 }).limit(6);
 
   const isFirstMessage = existingMessages.length === 0;
 
-  const conversationHistory = existingMessages.map((msg) => ({
+  const conversationHistory = existingMessages.reverse().map((msg) => ({
     role: msg.role,
     content: msg.content,
   }));
-
-
-  /*
-  ========================================
-  STORE USER MESSAGE
-  ========================================
-  */
-
-  const userMessage =
-    await Message.create({
-      chat: chat._id,
-      role: "user",
-      content: content.trim(),
-    });
-
-
-
-  /*
-  ========================================
-  START RESPONSE TIMER
-  ========================================
-  */
-
-  const startTime = Date.now();
 
   /*
   ========================================
@@ -242,7 +257,7 @@ CALCULATE RESPONSE TIME
 */
 
   const responseTime =
-    Date.now() - startTime;
+    Date.now() - askedAt.getTime();
 
   /*
     ========================================
@@ -266,12 +281,16 @@ CALCULATE RESPONSE TIME
       _id: { $in: chat.documents },
     }).select("title").then((docs) => docs.map((d) => d.title));
 
-    const generatedTitle = await generateChatTitle({
+    const { title, tokensUsed } = await generateChatTitle({
       question: content,
       documentTitles,
     });
 
-    chat.title = generatedTitle;
+    chat.title = title;
+
+    if (tokensUsed) {
+      await incrementTokenUsage(ownerId, tokensUsed);
+    }
   }
 
   chat.lastMessageAt = new Date();
@@ -280,12 +299,20 @@ CALCULATE RESPONSE TIME
 
   /*
   ========================================
-  STORE ASSISTANT MESSAGE
+  STORE QUESTION + ANSWER
+  ----------------------------------------
+  Messages are sorted by createdAt, so the question
+  keeps the time it was asked and stays first.
   ========================================
   */
 
-  const assistantMessage =
-    await Message.create({
+  const [userMessage, assistantMessage] =
+    await Message.insertMany([{
+      chat: chat._id,
+      role: "user",
+      content: content.trim(),
+      createdAt: askedAt,
+    }, {
       chat: chat._id,
       role: "assistant",
       content: ragResponse.answer,
@@ -312,7 +339,7 @@ CALCULATE RESPONSE TIME
         env.OPENAI_CHAT_MODEL,
 
       responseTime,
-    });
+    }]);
 
 
   /*
