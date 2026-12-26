@@ -13,6 +13,10 @@ import { globalLimiter } from "./middlewares/rateLimit.middleware.js";
 
 const app = express();
 
+// Behind Vercel/Render the connection comes from a proxy. This tells Express how
+// many proxies to trust, so req.ip is the real user and not the proxy.
+app.set("trust proxy", env.TRUST_PROXY_HOPS);
+
 // Security middleware
 app.use(helmet());
 
@@ -45,6 +49,18 @@ Routes will go here
 app.use(globalLimiter);
 
 app.get("/api/v1/health", (req, res) => {
+  // TEMPORARY: used once to find TRUST_PROXY_HOPS, then removed.
+  // Only runs for /health?proxycheck=1 and hides part of every IP.
+  if (req.query.proxycheck === "1") {
+    const mask = (ip) => ip.trim().split(/[.:]/).slice(0, 2).join(".") + ".x";
+    const forwardedFor = (req.get("x-forwarded-for") || "none").split(",").map(mask);
+
+    console.log("PROXY CHECK", JSON.stringify({
+      forwardedFor,
+      socket: mask((req.socket.remoteAddress || "").replace("::ffff:", "")),
+    }));
+  }
+
   res.status(200).json({
     success: true,
     message: "Documind API is running",

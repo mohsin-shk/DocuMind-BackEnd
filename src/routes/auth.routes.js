@@ -57,8 +57,8 @@ PROTECTED ROUTES
 
 router.post(
   "/logout",
-  logoutLimiter,
   requireAuth,
+  logoutLimiter,
   logoutUserController
 );
 

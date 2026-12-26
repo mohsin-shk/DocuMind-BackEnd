@@ -11,6 +11,9 @@ import {
 } from "../middlewares/rateLimit.middleware.js";
 const router = Router();
 
+// must run before the limiters: they count per user
+router.use(requireAuth);
+
 /*
 ========================================
 UPLOAD DOCUMENT
@@ -20,7 +23,6 @@ UPLOAD DOCUMENT
 router.post(
     "/upload",
     documentUploadLimiter,
-    requireAuth,
     documentUploadMiddleware.single(
         "document"
     ),
@@ -33,7 +35,6 @@ router.post(
 router.get(
     "/",
     readLimiter,
-    requireAuth,
     getUserDocumentsController
 );
 
@@ -44,7 +45,6 @@ router.get(
         documentIdParamsSchema,
         "params"
     ),
-    requireAuth,
     getDocumentController
 );
 
@@ -55,7 +55,6 @@ router.delete(
         documentIdParamsSchema,
         "params"
     ),
-    requireAuth,
     deleteDocumentController
 );
 

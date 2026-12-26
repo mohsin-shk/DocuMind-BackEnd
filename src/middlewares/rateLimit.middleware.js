@@ -1,4 +1,4 @@
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 
 /*
 ========================================
@@ -11,6 +11,20 @@ const rateLimitMessage = (action, windowMinutes) => ({
     message: `Too many ${action} attempts. Please try again after ${windowMinutes} minutes.`,
     errors: [],
 });
+
+/*
+========================================
+WHO DOES A LIMIT APPLY TO?
+----------------------------------------
+Logged in: the user ID, so people sharing an IP
+don't share a limit. The limiter must run AFTER
+requireAuth, otherwise req.user is not set yet.
+Limiters without this key use the IP address.
+========================================
+*/
+
+const userKey = (req) =>
+    req.user ? `user-${req.user._id}` : ipKeyGenerator(req.ip);
 
 /*
 ========================================
@@ -68,12 +82,13 @@ const refreshTokenLimiter = rateLimit({
 });
 
 /*
-Logout: 10 per 15 minutes
+Logout: 10 per 15 minutes per user
 Prevents logout-loop abuse
 */
 const logoutLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     limit: 10,
+    keyGenerator: userKey,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     message: rateLimitMessage("logout", 15),
@@ -92,7 +107,7 @@ Protects against:
 */
 
 /*
-Upload: 10 uploads per hour per IP
+Upload: 10 uploads per hour per user
 Each upload triggers:
 - Cloudinary storage write
 - Text extraction
@@ -103,6 +118,7 @@ All expensive operations
 const documentUploadLimiter = rateLimit({
     windowMs: 60 * 60 * 1000, // 1 hour
     limit: 10,
+    keyGenerator: userKey,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     message: rateLimitMessage("document upload", 60),
@@ -121,12 +137,13 @@ Protects against:
 */
 
 /*
-Create chat: 20 per hour per IP
+Create chat: 20 per hour per user
 Prevents chat session spam
 */
 const createChatLimiter = rateLimit({
     windowMs: 60 * 60 * 1000, // 1 hour
     limit: 20,
+    keyGenerator: userKey,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     message: rateLimitMessage("chat creation", 60),
@@ -134,7 +151,7 @@ const createChatLimiter = rateLimit({
 });
 
 /*
-Send message: 60 per 15 minutes per IP
+Send message: 60 per 15 minutes per user
 Each message triggers:
 - OpenAI embedding (query)
 - Pinecone semantic search
@@ -145,6 +162,7 @@ All incur direct API costs
 const sendMessageLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     limit: 60,
+    keyGenerator: userKey,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     message: rateLimitMessage("message", 15),
@@ -152,13 +170,14 @@ const sendMessageLimiter = rateLimit({
 });
 
 /*
-Get messages / chats: 120 per 15 minutes
+Get messages / chats: 120 per 15 minutes per user
 Read operations, more permissive
 but still protected against scraping
 */
 const readLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     limit: 120,
+    keyGenerator: userKey,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     message: rateLimitMessage("read", 15),
@@ -166,12 +185,13 @@ const readLimiter = rateLimit({
 });
 
 /*
-Delete: 20 per hour
+Delete: 20 per hour per user
 Prevents bulk deletion attacks
 */
 const deleteLimiter = rateLimit({
     windowMs: 60 * 60 * 1000, // 1 hour
     limit: 20,
+    keyGenerator: userKey,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     message: rateLimitMessage("delete", 60),
