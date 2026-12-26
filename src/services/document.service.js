@@ -1,6 +1,7 @@
 import path from "path";
 import { Document } from "../models/document.model.js";
 import { ApiError } from "../utils/ApiError.js";
+import { isSafeError } from "../utils/isSafeError.js";
 import { uploadFileToCloudinary, deleteFileFromCloudinary } from "../configs/cloudinary.js";
 import { extractText } from "../ai/extractText.js";
 import { chunkText } from "../utils/chunkText.js";
@@ -53,7 +54,8 @@ VALIDATE INPUTS
   ========================================
   */
 
-  const documentTitle = path.parse(originalFileName).name;
+  // 150 is the title limit in document.model.js
+  const documentTitle = path.parse(originalFileName).name.slice(0, 150);
   
   /*
     ========================================
@@ -344,8 +346,10 @@ const processDocument = async ({ documentId, localFilePath, }) => {
       document.processingStatus =
         "failed";
 
-      document.processingError =
-        error.message;
+      // this field is sent to the frontend, so keep internal details out of it
+      document.processingError = isSafeError(error)
+        ? error.message
+        : "Processing failed. Please delete this file and try again.";
 
       await document.save();
     }

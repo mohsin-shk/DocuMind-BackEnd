@@ -52,9 +52,10 @@ const extractTextFromDOCX = async (filePath) => {
   } catch (error) {
     if (error instanceof ApiError) throw error;
 
+    console.warn("DOCX extraction failed:", error.message);
     throw new ApiError(
-      500,
-      "Failed to extract text from DOCX"
+      422,
+      "This DOCX file could not be read. It may be damaged."
     );
   }
 };

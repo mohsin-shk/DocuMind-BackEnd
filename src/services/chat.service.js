@@ -61,41 +61,47 @@ const createChat = async ({
   ========================================
   */
 
+  const documents =
+    await Document.find({
+      _id: {
+        $in: uniqueDocumentIds,
+      },
+
+      owner: ownerId,
+      isDeleted: false,
+    }).select("_id processingStatus title");
+
   if (
-    uniqueDocumentIds.length > 0
+    documents.length !==
+    uniqueDocumentIds.length
   ) {
-    const documents =
-      await Document.find({
-        _id: {
-          $in: uniqueDocumentIds,
-        },
-
-        owner: ownerId,
-        isDeleted: false,
-      }).select("_id processingStatus title");
-
-    if (
-      documents.length !==
-      uniqueDocumentIds.length
-    ) {
-      throw new ApiError(
-        403,
-        "One or more documents are invalid or do not belong to you"
-      );
-    }
+    throw new ApiError(
+      403,
+      "One or more documents are invalid or do not belong to you"
+    );
   }
 
-  // const notReady = documents.filter(
-  //   (doc) => doc.processingStatus !== "ready"
-  // );
+  /*
+  ========================================
+  ONLY "READY" DOCUMENTS CAN BE USED
+  ----------------------------------------
+  Anything else has no chunks in Pinecone, so every
+  question would end in "couldn't find".
+  ========================================
+  */
 
-  // if (notReady.length > 0) {
-  //   const titles = notReady.map((d) => d.title).join(", ");
-  //   throw new ApiError(
-  //     400,
-  //     `These documents are not ready yet: ${titles}. Please wait for processing to complete.`
-  //   );
-  // }
+  const notReady = documents.find(
+    (doc) => doc.processingStatus !== "ready"
+  );
+
+  if (notReady) {
+    throw new ApiError(
+      400,
+      notReady.processingStatus === "failed"
+        ? `"${notReady.title}" could not be processed. Delete it and upload it again.`
+        : `"${notReady.title}" is still being processed. Please try again shortly.`
+    );
+  }
 
   /*
   ========================================

@@ -95,8 +95,8 @@ const chunkText = async ({
    */
     if (!chunks.length) {
         throw new ApiError(
-            500,
-            "Chunking produced no usable chunks. The text may be too short or consist only of whitespace/noise."
+            422,
+            "This document has too little text to work with."
         );
     }
 
