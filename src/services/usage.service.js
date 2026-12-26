@@ -1,4 +1,5 @@
 import { User } from "../models/user.model.js";
+import { AppUsage } from "../models/appUsage.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { env } from "../configs/env.js";
 
@@ -162,9 +163,31 @@ const checkTokenLimit = async (ownerId) => {
 
 /*
 ========================================
+CHECK APP-WIDE TOKEN LIMIT
+called before RAG. Stops all GPT calls for the
+day once every user together has used the cap.
+========================================
+*/
+
+const getTodayKey = () => new Date().toISOString().slice(0, 10); // UTC day
+
+const checkAppTokenLimit = async () => {
+  const usage = await AppUsage.findById(getTodayKey()).lean();
+
+  if ((usage?.tokensUsed ?? 0) >= env.MAX_APP_TOKENS_PER_DAY) {
+    throw new ApiError(
+      429,
+      "Documind has reached its usage limit for today. Please try again tomorrow."
+    );
+  }
+};
+
+/*
+========================================
 INCREMENT TOKEN USAGE
-called after RAG completes with actual
-token count from OpenAI response
+called after each GPT response with its actual
+token count. Adds to the user's daily total and
+to the app-wide daily total.
 ========================================
 */
 
@@ -176,14 +199,23 @@ const incrementTokenUsage = async (ownerId, tokens) => {
     return;
   }
 
-  await User.findByIdAndUpdate(
-    ownerId,
-    {
-      $inc: {
-        "aiUsage.tokensUsed": tokens,
-      },
-    }
-  );
+  await Promise.all([
+    User.findByIdAndUpdate(
+      ownerId,
+      {
+        $inc: {
+          "aiUsage.tokensUsed": tokens,
+        },
+      }
+    ),
+
+    // upsert creates today's record on the first question of the day
+    AppUsage.updateOne(
+      { _id: getTodayKey() },
+      { $inc: { tokensUsed: tokens } },
+      { upsert: true }
+    ),
+  ]);
 };
 
 
@@ -240,6 +272,7 @@ export {
   decrementDocumentUsage,
   checkAndIncrementQuestionUsage,
   checkTokenLimit,
+  checkAppTokenLimit,
   incrementTokenUsage,
   getUserUsage,
 };

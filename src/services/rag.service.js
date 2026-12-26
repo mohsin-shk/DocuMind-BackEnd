@@ -43,10 +43,14 @@ const generateChatTitle = async ({
     });
 
     const generated = completion.choices?.[0]?.message?.content?.trim();
-    return generated || question.slice(0, 50); // fallback to truncated question
+
+    return {
+      title: generated || question.slice(0, 50), // fallback to truncated question
+      tokensUsed: completion.usage?.total_tokens || 0,
+    };
 
   } catch {
-    return question.slice(0, 50); // never crash over a title
+    return { title: question.slice(0, 50), tokensUsed: 0 }; // never crash over a title
   }
 };
 

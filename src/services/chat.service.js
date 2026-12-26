@@ -4,7 +4,7 @@ import { Document } from "../models/document.model.js";
 import { ApiError } from "../utils/ApiError.js";
 import { askQuestion, generateChatTitle } from "./rag.service.js";
 import { env } from "../configs/env.js";
-import { resetUsageIfNeeded, checkAndIncrementQuestionUsage, checkTokenLimit, incrementTokenUsage, } from "./usage.service.js";
+import { resetUsageIfNeeded, checkAndIncrementQuestionUsage, checkTokenLimit, checkAppTokenLimit, incrementTokenUsage, } from "./usage.service.js";
 
 /*
 ========================================
@@ -156,6 +156,7 @@ const sendMessage = async ({
     ========================================
     */
 
+  await checkAppTokenLimit();
   await resetUsageIfNeeded(ownerId);
   await checkTokenLimit(ownerId);
   await checkAndIncrementQuestionUsage(ownerId);
@@ -265,12 +266,16 @@ CALCULATE RESPONSE TIME
       _id: { $in: chat.documents },
     }).select("title").then((docs) => docs.map((d) => d.title));
 
-    const generatedTitle = await generateChatTitle({
+    const { title, tokensUsed } = await generateChatTitle({
       question: content,
       documentTitles,
     });
 
-    chat.title = generatedTitle;
+    chat.title = title;
+
+    if (tokensUsed) {
+      await incrementTokenUsage(ownerId, tokensUsed);
+    }
   }
 
   chat.lastMessageAt = new Date();

@@ -36,4 +36,9 @@ export const env = cleanEnv(process.env, {
   MAX_TOKENS_PER_USER: num({
     default: 5000,
   }),
+
+  // all users together, protects the OpenAI budget
+  MAX_APP_TOKENS_PER_DAY: num({
+    default: 100000,
+  }),
 });
